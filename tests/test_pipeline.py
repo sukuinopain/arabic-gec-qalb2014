@@ -23,6 +23,12 @@ from src.data_utils import (
     verify_split_count,
 )
 from src.generation import build_generation_kwargs, compute_bounded_max_new_tokens
+from src.hf_compat import (
+    build_trainer_kwargs,
+    build_training_args_kwargs,
+    compute_warmup_steps,
+    resolve_dtype_kwarg,
+)
 from src.metrics import (
     DEV_MAX_SECONDS_PER_SENTENCE,
     DEV_SUBPROCESS_TIMEOUT_SECONDS,
@@ -478,6 +484,59 @@ def test_m2_scorer_timeout_defaults(tmp_path: Path) -> None:
     assert test_res["max_seconds_per_sentence"] == 2.0
 
 
+def test_transformers_v4_v5_compat_helpers() -> None:
+    assert compute_warmup_steps(19411, 8, 4, 3, 0.05) == 91
+    assert compute_warmup_steps(0, 8, 4, 3, 0.05) == 0
+
+    assert resolve_dtype_kwarg("5.0.0") == "dtype"
+    assert resolve_dtype_kwarg("4.56.1") == "dtype"
+    assert resolve_dtype_kwarg("4.44.0") == "torch_dtype"
+
+    class MockArgsV5:
+        def __init__(self, output_dir, eval_strategy="no", warmup_steps=0, num_train_epochs=3):
+            pass
+
+    class MockArgsLegacyV4:
+        def __init__(self, output_dir, evaluation_strategy="no", warmup_steps=0, num_train_epochs=3):
+            pass
+
+    base = {
+        "output_dir": "/tmp/out",
+        "per_device_train_batch_size": 8,
+        "gradient_accumulation_steps": 4,
+        "num_train_epochs": 3,
+        "eval_strategy": "epoch",
+        "warmup_ratio": 0.05,
+    }
+    v5_kwargs = build_training_args_kwargs(base, MockArgsV5, num_train_examples=19411)
+    assert "warmup_ratio" not in v5_kwargs
+    assert v5_kwargs["warmup_steps"] == 91
+    assert v5_kwargs["eval_strategy"] == "epoch"
+
+    v4_kwargs = build_training_args_kwargs(base, MockArgsLegacyV4, num_train_examples=19411)
+    assert "warmup_ratio" not in v4_kwargs
+    assert v4_kwargs["warmup_steps"] == 91
+    assert "eval_strategy" not in v4_kwargs
+    assert v4_kwargs["evaluation_strategy"] == "epoch"
+
+    class MockTrainerV5:
+        def __init__(self, model=None, args=None, processing_class=None):
+            pass
+
+    class MockTrainerLegacyV4:
+        def __init__(self, model=None, args=None, tokenizer=None):
+            pass
+
+    tok = object()
+    t_v5 = build_trainer_kwargs({"model": "m"}, MockTrainerV5, tokenizer=tok)
+    assert t_v5["processing_class"] is tok
+    assert "tokenizer" not in t_v5
+
+    t_v4 = build_trainer_kwargs({"model": "m"}, MockTrainerLegacyV4, tokenizer=tok)
+    assert t_v4["tokenizer"] is tok
+    assert "processing_class" not in t_v4
+
+
 def test_notebooks_are_valid_json() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     for nb_name in (
@@ -501,3 +560,12 @@ def test_notebooks_are_valid_json() -> None:
         assert "m2scorer_py3" in joined_sources
         assert "generate_gec_predictions" in joined_sources
         assert "resolve_m2_scorer" not in joined_sources
+        assert "resolve_dtype_kwarg" in joined_sources
+        assert "torch_dtype=" not in joined_sources
+        if nb_name == "02_sft_lora_train.ipynb":
+            assert "build_training_args_kwargs" in joined_sources
+            assert "build_trainer_kwargs" in joined_sources
+            assert "TrainingArguments(**training_args_dict)" in joined_sources
+            assert "Trainer(**trainer_kwargs)" in joined_sources
+            assert "eval_strategy" in joined_sources
+            assert "evaluation_strategy" not in joined_sources
