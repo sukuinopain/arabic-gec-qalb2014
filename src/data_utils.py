@@ -10,8 +10,12 @@ from typing import Any, Sequence
 from src.config import EXPECTED_SPLIT_COUNTS, PathConfig
 
 _TAB_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_CORPUS_DOC_ID_RE = re.compile(
+    r"^(?:[A-Za-z]{1,8}_\d+(?:_\d+)*(?:\.[A-Za-z0-9]+)?|[A-Za-z0-9_-]+\.(?:ar|txt|xml|sgm))$",
+    re.IGNORECASE,
+)
 _SPACE_ID_RE = re.compile(
-    r"^(?:\d+(?:[._-]\d+)*|(?:DOC|ID|SENT|QALB)[A-Za-z0-9._-]*)$",
+    r"^(?:\d+(?:[._-]\d+)*|(?:DOC|ID|SENT|QALB)[A-Za-z0-9._-]*|[A-Za-z]{1,8}_\d+(?:_\d+)*(?:\.[A-Za-z0-9]+)?|[A-Za-z0-9_-]+\.(?:ar|txt|xml|sgm))$",
     re.IGNORECASE,
 )
 
@@ -79,8 +83,15 @@ def strip_leading_id(line: str, force_strip: bool | None = None) -> tuple[str | 
             return head_clean, tail.strip()
 
     parts = stripped.split(maxsplit=1)
-    if len(parts) == 2 and _SPACE_ID_RE.match(parts[0]):
-        return parts[0], parts[1].strip()
+    if len(parts) == 2:
+        first_tok, rest = parts[0], parts[1].strip()
+        if first_tok == "S" and rest:
+            rest_parts = rest.split(maxsplit=1)
+            if len(rest_parts) == 2 and _CORPUS_DOC_ID_RE.match(rest_parts[0]):
+                return rest_parts[0], rest_parts[1].strip()
+            return None, rest
+        if _SPACE_ID_RE.match(first_tok):
+            return first_tok, rest
 
     return None, stripped
 
@@ -131,6 +142,15 @@ def load_sent_cor_pair(
     return examples
 
 
+def _clean_m2_source(raw_body: str) -> str:
+    """Strip whitespace and optional corpus doc ID from an `.m2` `S ` line."""
+    text = raw_body.strip()
+    parts = text.split(maxsplit=1)
+    if len(parts) == 2 and _CORPUS_DOC_ID_RE.match(parts[0]):
+        return parts[1].strip()
+    return text
+
+
 def load_m2_sources(m2_path: str | Path) -> list[str]:
     """Extract source sentences from `S ` lines in an `.m2` file."""
     file_path = Path(m2_path)
@@ -139,7 +159,7 @@ def load_m2_sources(m2_path: str | Path) -> list[str]:
         for raw_line in handle:
             line = raw_line.rstrip("\r\n")
             if line.startswith("S "):
-                sources.append(line[2:].strip())
+                sources.append(_clean_m2_source(line[2:]))
     return sources
 
 
@@ -197,7 +217,7 @@ def load_m2_pairs(m2_path: str | Path, annotator_id: int = 0) -> list[GECExample
                 if current_source is not None:
                     _flush()
                     current_edits = []
-                current_source = line[2:].strip()
+                current_source = _clean_m2_source(line[2:])
             elif line.startswith("I "):
                 continue
             elif line.startswith("A "):

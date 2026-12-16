@@ -57,6 +57,18 @@ def test_strip_leading_id_variants() -> None:
         "abc_1",
         "نص عربي",
     )
+    assert strip_leading_id("aj_0002821_0000004.ar سبحان الله") == (
+        "aj_0002821_0000004.ar",
+        "سبحان الله",
+    )
+    assert strip_leading_id("aj_0001412_0000017 نص تجريبي") == (
+        "aj_0001412_0000017",
+        "نص تجريبي",
+    )
+    assert strip_leading_id("S سبحان الله ، الحكام العرب") == (
+        None,
+        "سبحان الله ، الحكام العرب",
+    )
 
 
 def test_sent_cor_loading_and_id_stripping(tmp_path: Path) -> None:
@@ -64,13 +76,13 @@ def test_sent_cor_loading_and_id_stripping(tmp_path: Path) -> None:
     cor_file = tmp_path / "sample.cor"
     sent_file.write_text(
         "101\tانا بعزى اهالى الاشخاص\n"
-        "102 الطقس جميل جدا\n"
+        "aj_0002821_0000004.ar سبحان الله الحكام العرب\n"
         "الكتاب مفيد للقارئ\n",
         encoding="utf-8",
     )
     cor_file.write_text(
         "101\tأنا أعزي أهالي الأشخاص\n"
-        "102 الطقس جميل جدا .\n"
+        "S سبحان الله ، الحكام العرب\n"
         "الكتاب مفيد للقارئ .\n",
         encoding="utf-8",
     )
@@ -80,7 +92,9 @@ def test_sent_cor_loading_and_id_stripping(tmp_path: Path) -> None:
     assert examples[0].doc_id == "101"
     assert examples[0].source == "انا بعزى اهالى الاشخاص"
     assert examples[0].target == "أنا أعزي أهالي الأشخاص"
-    assert examples[1].doc_id == "102"
+    assert examples[1].doc_id == "aj_0002821_0000004.ar"
+    assert examples[1].source == "سبحان الله الحكام العرب"
+    assert examples[1].target == "سبحان الله ، الحكام العرب"
     assert examples[2].doc_id is None
     assert examples[2].source == "الكتاب مفيد للقارئ"
 
@@ -98,6 +112,9 @@ def test_m2_loading_sources_and_edits(tmp_path: Path) -> None:
         "A 3 4|||delete|||-NONE-|||REQUIRED|||-NONE-|||0\n"
         "\n"
         "S لا أخطاء هنا\n"
+        "A -1 -1|||noop|||-NONE-|||REQUIRED|||-NONE-|||0\n"
+        "\n"
+        "S aj_0002821_0000004.ar 100 % صحيح\n"
         "A -1 -1|||noop|||-NONE-|||REQUIRED|||-NONE-|||0\n",
         encoding="utf-8",
     )
@@ -107,13 +124,16 @@ def test_m2_loading_sources_and_edits(tmp_path: Path) -> None:
         "انا ذاهب الى المدرسة",
         "الجملة الصحيحة هنا زائدة",
         "لا أخطاء هنا",
+        "100 % صحيح",
     ]
 
     pairs = load_m2_pairs(m2_file)
-    assert len(pairs) == 3
+    assert len(pairs) == 4
     assert pairs[0].target == "أنا ذاهب إلى المدرسة ."
     assert pairs[1].target == "الجملة الصحيحة هنا"
     assert pairs[2].target == "لا أخطاء هنا"
+    assert pairs[3].source == "100 % صحيح"
+    assert pairs[3].target == "100 % صحيح"
 
 
 def test_split_counts_and_zero_leakage_guard(tmp_path: Path) -> None:
@@ -342,7 +362,17 @@ def test_notebooks_are_valid_json() -> None:
     ):
         nb_path = repo_root / "notebooks" / nb_name
         assert nb_path.exists(), f"Missing notebook: {nb_path}"
-        data = json.loads(nb_path.read_text(encoding="utf-8"))
+        raw_text = nb_path.read_text(encoding="utf-8")
+        data = json.loads(raw_text)
         assert data["nbformat"] == 4
         assert len(data["cells"]) >= 6
         assert any(cell["cell_type"] == "code" for cell in data["cells"])
+
+        joined_sources = "\n".join(
+            "".join(cell.get("source", [])) for cell in data["cells"]
+        )
+        assert 'getpass("Enter GitHub PAT (press Enter to skip clone/pull): ")' in joined_sources
+        assert "https://github.com/sukuinopain/arabic-gec-qalb2014.git" in joined_sources
+        assert '"remote", "set-url", "origin", REPO_URL' in joined_sources
+        assert "m2scorer_py3" in joined_sources
+        assert "resolve_m2_scorer" not in joined_sources
