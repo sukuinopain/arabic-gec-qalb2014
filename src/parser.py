@@ -20,24 +20,33 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
 _INTRO_LINE_RE = re.compile(
     r"^(?:"
-    r"here\s+(?:is|are)\s+the\s+corrected.*|"
+    r"here\s+(?:is|are)\s+the\s+corrected(?:\s+(?:arabic\s+)?(?:sentence|text))?\s*[:：]?|"
     r"corrected\s*(?:sentence|text|arabic)?\s*[:：]?|"
     r"correction\s*[:：]?|"
     r"output\s*[:：]?|"
     r"answer\s*[:：]?|"
-    r"الجملة\s+المصححة\s*[:：]?|"
-    r"النص\s+المصحح\s*[:：]?|"
-    r"التصحيح\s*[:：]?|"
-    r"الإجابة\s*[:：]?"
+    r"إليك\s+(?:ال)?جملة\s+(?:ال)?مصححة\s*[:：]?|"
+    r"إليك\s+(?:ال)?نص\s+(?:ال)?مصحح\s*[:：]?|"
+    r"إليك\s+التصحيح\s*[:：]?|"
+    r"فيما\s+يلي\s+(?:ال)?(?:جملة|نص|تصحيح)(?:\s+(?:ال)?مصحح(?:ة)?)?\s*[:：]?|"
+    r"هذه\s+هي\s+(?:ال)?جملة\s+(?:ال)?مصححة\s*[:：]?|"
+    r"(?:ال)?جملة\s+(?:ال)?مصححة\s*[:：]?|"
+    r"(?:ال)?نص\s+(?:ال)?مصحح\s*[:：]?|"
+    r"(?:ال)?تصحيح\s*[:：]?|"
+    r"(?:ال)?إجابة\s*[:：]?"
     r")$",
     re.IGNORECASE,
 )
 _INLINE_PREFIX_RE = re.compile(
     r"^(?:"
-    r"(?:corrected\s*(?:sentence|text|arabic)?|correction|output|answer)\s*[:：]\s*|"
-    r"(?:الجملة\s+المصححة|النص\s+المصحح|التصحيح|الإجابة)\s*[:：]\s*|"
+    r"(?:here\s+(?:is|are)\s+the\s+corrected(?:\s+(?:arabic\s+)?(?:sentence|text))?|corrected\s*(?:sentence|text|arabic)?|correction|output|answer)\s*[:：]\s*|"
+    r"(?:إليك\s+(?:ال)?جملة\s+(?:ال)?مصححة|إليك\s+(?:ال)?نص\s+(?:ال)?مصحح|إليك\s+التصحيح|فيما\s+يلي\s+(?:ال)?(?:جملة|نص|تصحيح)(?:\s+(?:ال)?مصحح(?:ة)?)?|هذه\s+هي\s+(?:ال)?جملة\s+(?:ال)?مصححة|(?:ال)?جملة\s+(?:ال)?مصححة|(?:ال)?نص\s+(?:ال)?مصحح|(?:ال)?تصحيح|(?:ال)?إجابة)\s*[:：]\s*|"
     r"(?:[-*•]|\d+[.)])\s+"
     r")",
+    re.IGNORECASE,
+)
+_TRAILER_LINE_RE = re.compile(
+    r"^(?:ملاحظة|ملاحظات|شرح|التعديلات|التغييرات|note|notes|explanation|changes)\s*[:：].*$",
     re.IGNORECASE,
 )
 _CHAR_LOOP_RE = re.compile(r"(.{4,})\1{2,}")
@@ -115,17 +124,33 @@ def parse_model_output(
     if fence_match:
         text = fence_match.group(1).strip()
 
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    if not paragraphs:
         return ""
 
-    # Drop leading conversational chatter lines if another line follows
-    while len(lines) > 1 and _INTRO_LINE_RE.match(lines[0]):
-        lines.pop(0)
+    selected = ""
+    for para in paragraphs:
+        lines = [line.strip() for line in para.splitlines() if line.strip()]
+        while lines and _INTRO_LINE_RE.match(lines[0]):
+            lines.pop(0)
+        while lines and _TRAILER_LINE_RE.match(lines[-1]):
+            lines.pop()
+        if not lines:
+            continue
 
-    selected = lines[0]
-    selected = _INLINE_PREFIX_RE.sub("", selected).strip()
-    selected = _strip_outer_quotes(selected)
+        lines[0] = _INLINE_PREFIX_RE.sub("", lines[0]).strip()
+        lines = [line for line in lines if line]
+        if not lines:
+            continue
+
+        candidate = " ".join(lines)
+        candidate = _strip_outer_quotes(candidate)
+        if candidate:
+            selected = candidate
+            break
+
+    if not selected:
+        return ""
     return normalize_text(selected, config=norm_config)
 
 
@@ -276,7 +301,10 @@ def _is_malformed_multiline(raw_output: str) -> bool:
     non_empty_lines = [line.strip() for line in stripped.splitlines() if line.strip()]
     if len(non_empty_lines) > 1:
         return True
-    return bool(_INLINE_PREFIX_RE.match(non_empty_lines[0]))
+    return bool(
+        _INTRO_LINE_RE.match(non_empty_lines[0])
+        or _INLINE_PREFIX_RE.match(non_empty_lines[0])
+    )
 
 
 def detect_degenerate_outputs(

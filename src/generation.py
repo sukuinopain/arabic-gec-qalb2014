@@ -28,7 +28,12 @@ def build_generation_kwargs(
     pad_token_id: int | None = None,
     eos_token_id: int | None = None,
 ) -> dict[str, Any]:
-    """Build deterministic HuggingFace `generate()` kwargs with anti-repetition controls."""
+    """Build deterministic HuggingFace `generate()` kwargs.
+
+    Repetition penalties are disabled by default (`1.0` / `0`) so GEC copying
+    from the source sentence is never distorted; bounded `max_new_tokens` and
+    post-generation `sanitize_generation_output` handle any runaway loops.
+    """
     kwargs: dict[str, Any] = {
         "do_sample": decoding.do_sample,
         "max_new_tokens": max_new_tokens,

@@ -24,6 +24,9 @@ from src.data_utils import (
 )
 from src.generation import build_generation_kwargs, compute_bounded_max_new_tokens
 from src.metrics import (
+    DEV_MAX_SECONDS_PER_SENTENCE,
+    DEV_SUBPROCESS_TIMEOUT_SECONDS,
+    TEST_MAX_SECONDS_PER_SENTENCE,
     check_m2_scorer_compatibility,
     compute_edit_rate,
     format_results_markdown,
@@ -366,8 +369,9 @@ def test_no_correction_baseline_and_artifacts(tmp_path: Path) -> None:
 def test_anti_repetition_and_generation_guardrails() -> None:
     decoding = DecodingConfig()
     assert decoding.do_sample is False
-    assert 1.12 <= decoding.repetition_penalty <= 1.15
-    assert 4 <= decoding.no_repeat_ngram_size <= 5
+    assert decoding.repetition_penalty == 1.0
+    assert decoding.no_repeat_ngram_size == 0
+    assert "\n" not in decoding.stop_sequences
 
     short_cap = compute_bounded_max_new_tokens([10], decoding)
     long_cap = compute_bounded_max_new_tokens([400], decoding)
@@ -376,8 +380,8 @@ def test_anti_repetition_and_generation_guardrails() -> None:
 
     kwargs = build_generation_kwargs(decoding, max_new_tokens=short_cap, pad_token_id=0, eos_token_id=1)
     assert kwargs["do_sample"] is False
-    assert kwargs["repetition_penalty"] == decoding.repetition_penalty
-    assert kwargs["no_repeat_ngram_size"] == decoding.no_repeat_ngram_size
+    assert kwargs["repetition_penalty"] == 1.0
+    assert kwargs["no_repeat_ngram_size"] == 0
     assert "temperature" not in kwargs
     assert "top_p" not in kwargs
 
@@ -438,6 +442,40 @@ def test_m2_scorer_handles_pathological_repetition_fast(tmp_path: Path) -> None:
     assert 0.0 <= scores["f0_5"] <= 1.0
     assert "capped_sentences" in scores
     assert "skipped_sentences" in scores
+
+
+def test_arabic_english_preamble_stripping() -> None:
+    assert parse_model_output("إليك جملة مصححة:\nالنص الصحيح.") == "النص الصحيح."
+    assert parse_model_output("إليك الجملة المصححة:\n\nالنص الصحيح.") == "النص الصحيح."
+    assert parse_model_output("إليك جملة مصححة: النص الصحيح.") == "النص الصحيح."
+    assert parse_model_output("إليك جملة مصححة:") == ""
+    assert parse_model_output("Corrected: النص الصحيح.") == "النص الصحيح."
+    assert (
+        parse_model_output("التصحيح:\nالنص الصحيح.\n\nملاحظة: تم تعديل الهمزة.")
+        == "النص الصحيح."
+    )
+
+
+def test_m2_scorer_timeout_defaults(tmp_path: Path) -> None:
+    assert DEV_SUBPROCESS_TIMEOUT_SECONDS == 600
+    assert DEV_MAX_SECONDS_PER_SENTENCE == 1.0
+    assert TEST_MAX_SECONDS_PER_SENTENCE == 2.0
+
+    gold_m2 = tmp_path / "defaults.m2"
+    gold_m2.write_text(
+        "S انا طالب\nA 0 1|||edit|||أنا|||REQUIRED|||-NONE-|||0\n",
+        encoding="utf-8",
+    )
+    hyp_file = tmp_path / "defaults.hyp"
+    hyp_file.write_text("أنا طالب\n", encoding="utf-8")
+
+    dev_res = run_m2_scorer(hyp_path=hyp_file, gold_m2_path=gold_m2, mode="dev")
+    assert dev_res["timeout_seconds"] == 600
+    assert dev_res["max_seconds_per_sentence"] == 1.0
+
+    test_res = run_m2_scorer(hyp_path=hyp_file, gold_m2_path=gold_m2, mode="test")
+    assert test_res["timeout_seconds"] is None
+    assert test_res["max_seconds_per_sentence"] == 2.0
 
 
 def test_notebooks_are_valid_json() -> None:

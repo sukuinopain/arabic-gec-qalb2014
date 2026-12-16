@@ -25,6 +25,9 @@ _FBETA_RE = re.compile(r"F_([0-9]*\.?[0-9]+)\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORE
 _CAPPED_RE = re.compile(r"Capped_Sent\s*:\s*(\d+)", re.IGNORECASE)
 _SKIPPED_RE = re.compile(r"Skipped_Sent\s*:\s*(\d+)", re.IGNORECASE)
 DEFAULT_PY3_M2_SCORER: Path = Path(__file__).resolve().parent / "m2scorer_py3" / "m2scorer.py"
+DEV_SUBPROCESS_TIMEOUT_SECONDS: int = 600
+DEV_MAX_SECONDS_PER_SENTENCE: float = 1.0
+TEST_MAX_SECONDS_PER_SENTENCE: float = 2.0
 
 
 def token_levenshtein_distance(
@@ -258,7 +261,11 @@ def run_m2_scorer(
     if mode not in ("dev", "test"):
         raise ValueError(f"Invalid M2 scorer mode '{mode}'. Expected 'dev' or 'test'.")
 
-    effective_timeout = (300 if mode == "dev" else None) if timeout_seconds is None else timeout_seconds
+    effective_timeout = (
+        (DEV_SUBPROCESS_TIMEOUT_SECONDS if mode == "dev" else None)
+        if timeout_seconds is None
+        else timeout_seconds
+    )
 
     hyp_file = Path(hyp_path)
     gold_file = Path(gold_m2_path)
@@ -312,9 +319,10 @@ def run_m2_scorer(
     if ignore_whitespace_casing:
         cmd.append("--ignore_whitespace_casing")
 
+    eff_sent_sec: float | None = None
     if used_py3_port:
         eff_sent_sec = (
-            (5.0 if mode == "dev" else 15.0)
+            (DEV_MAX_SECONDS_PER_SENTENCE if mode == "dev" else TEST_MAX_SECONDS_PER_SENTENCE)
             if max_seconds_per_sentence is None
             else max_seconds_per_sentence
         )
@@ -367,6 +375,8 @@ def run_m2_scorer(
         **scores,
         "beta": beta,
         "mode": mode,
+        "timeout_seconds": effective_timeout,
+        "max_seconds_per_sentence": eff_sent_sec,
         "runtime_seconds": elapsed,
         "interpreter": interpreter,
         "script_path": str(script_to_run),

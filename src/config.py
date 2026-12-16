@@ -82,7 +82,7 @@ class NormalizationConfig:
 
 @dataclass
 class DecodingConfig:
-    """Deterministic generation settings with anti-repetition guardrails."""
+    """Deterministic generation settings with bounded length guardrails."""
 
     do_sample: bool = False
     temperature: float = 0.0
@@ -91,9 +91,9 @@ class DecodingConfig:
     min_new_tokens_cap: int = 32
     length_multiplier: float = 1.5
     length_buffer: int = 24
-    repetition_penalty: float = 1.15
-    no_repeat_ngram_size: int = 4
-    stop_sequences: tuple[str, ...] = ("\n", "\n\n")
+    repetition_penalty: float = 1.0
+    no_repeat_ngram_size: int = 0
+    stop_sequences: tuple[str, ...] = ("\n\n",)
 
 
 @dataclass
