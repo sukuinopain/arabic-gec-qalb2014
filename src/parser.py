@@ -1,0 +1,264 @@
+"""Deterministic Arabic text normalization, output parsing, and degeneracy checks."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter
+from typing import Any, Sequence
+
+from src.config import NormalizationConfig
+
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
+_TATWEEL_RE = re.compile(r"\u0640")
+_DIACRITICS_RE = re.compile(r"[\u064b-\u065f\u0670]")
+_ALEF_RE = re.compile(r"[أإآٱ]")
+_WHITESPACE_RE = re.compile(r"\s+")
+_PUNCT_STRIP_RE = re.compile(r"[^\w\s\u0600-\u06FF]", re.UNICODE)
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
+_INTRO_LINE_RE = re.compile(
+    r"^(?:"
+    r"here\s+(?:is|are)\s+the\s+corrected.*|"
+    r"corrected\s*(?:sentence|text|arabic)?\s*[:：]?|"
+    r"correction\s*[:：]?|"
+    r"output\s*[:：]?|"
+    r"answer\s*[:：]?|"
+    r"الجملة\s+المصححة\s*[:：]?|"
+    r"النص\s+المصحح\s*[:：]?|"
+    r"التصحيح\s*[:：]?|"
+    r"الإجابة\s*[:：]?"
+    r")$",
+    re.IGNORECASE,
+)
+_INLINE_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"(?:corrected\s*(?:sentence|text|arabic)?|correction|output|answer)\s*[:：]\s*|"
+    r"(?:الجملة\s+المصححة|النص\s+المصحح|التصحيح|الإجابة)\s*[:：]\s*|"
+    r"(?:[-*•]|\d+[.)])\s+"
+    r")",
+    re.IGNORECASE,
+)
+_CHAR_LOOP_RE = re.compile(r"(.{4,})\1{2,}")
+
+_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
+    ('"', '"'),
+    ("'", "'"),
+    ("«", "»"),
+    ("“", "”"),
+    ("‘", "’"),
+    ("`", "`"),
+)
+
+
+def normalize_text(text: str, config: NormalizationConfig | None = None) -> str:
+    """Apply deterministic, documented normalization to an Arabic sentence.
+
+    This function is shared across all baselines and fine-tuned models so that
+    whitespace, invisible control characters, and optional orthographic flags
+    are handled identically for every compared system.
+    """
+    cfg = config or NormalizationConfig()
+    out = unicodedata.normalize("NFC", text)
+
+    if cfg.strip_zero_width:
+        out = _ZERO_WIDTH_RE.sub("", out)
+    if cfg.strip_tatweel:
+        out = _TATWEEL_RE.sub("", out)
+    if cfg.strip_diacritics:
+        out = _DIACRITICS_RE.sub("", out)
+    if cfg.normalize_alef:
+        out = _ALEF_RE.sub("ا", out)
+    if cfg.normalize_alef_maksura:
+        out = out.replace("ى", "ي")
+    if cfg.normalize_teh_marbuta:
+        out = out.replace("ة", "ه")
+    if cfg.normalize_punctuation:
+        out = out.replace(",", "،").replace(";", "؛").replace("?", "؟")
+    if cfg.strip_punctuation:
+        out = _PUNCT_STRIP_RE.sub(" ", out)
+    if cfg.normalize_whitespace:
+        out = _WHITESPACE_RE.sub(" ", out).strip()
+
+    return out
+
+
+def _strip_outer_quotes(text: str) -> str:
+    """Iteratively remove matching enclosing quotation marks."""
+    current = text.strip()
+    changed = True
+    while changed and len(current) >= 2:
+        changed = False
+        for left, right in _QUOTE_PAIRS:
+            if current.startswith(left) and current.endswith(right):
+                current = current[len(left) : len(current) - len(right)].strip()
+                changed = True
+                break
+    return current
+
+
+def parse_model_output(
+    raw_output: str,
+    norm_config: NormalizationConfig | None = None,
+) -> str:
+    """Deterministically extract and normalize ONLY the single corrected sentence.
+
+    Handles reasoning blocks, markdown code fences, conversational prefixes,
+    extra explanation lines, and wrapping quotation marks.
+    """
+    if not raw_output:
+        return ""
+
+    text = _THINK_BLOCK_RE.sub("", raw_output).strip()
+    fence_match = _CODE_FENCE_RE.search(text)
+    if fence_match:
+        text = fence_match.group(1).strip()
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+
+    # Drop leading conversational chatter lines if another line follows
+    while len(lines) > 1 and _INTRO_LINE_RE.match(lines[0]):
+        lines.pop(0)
+
+    selected = lines[0]
+    selected = _INLINE_PREFIX_RE.sub("", selected).strip()
+    selected = _strip_outer_quotes(selected)
+    return normalize_text(selected, config=norm_config)
+
+
+def has_repetitive_ngrams(
+    text: str,
+    ngram_size: int = 3,
+    min_repeats: int = 3,
+    max_consecutive_token: int = 4,
+) -> bool:
+    """Detect degenerate repetition via consecutive tokens, repeated n-grams, or char loops."""
+    if not text:
+        return False
+
+    if _CHAR_LOOP_RE.search(text):
+        return True
+
+    tokens = text.split()
+    if not tokens:
+        return False
+
+    # Consecutive identical token run
+    run = 1
+    for prev, curr in zip(tokens, tokens[1:]):
+        if curr == prev:
+            run += 1
+            if run >= max_consecutive_token:
+                return True
+        else:
+            run = 1
+
+    # Repeated n-grams
+    if len(tokens) >= ngram_size * min_repeats:
+        ngrams = [
+            tuple(tokens[i : i + ngram_size])
+            for i in range(len(tokens) - ngram_size + 1)
+        ]
+        counts = Counter(ngrams)
+        if any(count >= min_repeats for count in counts.values()):
+            return True
+
+    return False
+
+
+def _is_arabic_letter(ch: str) -> bool:
+    code = ord(ch)
+    return (0x0621 <= code <= 0x064A) or (0x0671 <= code <= 0x06D3)
+
+
+def is_non_arabic(text: str, min_arabic_ratio: float = 0.5) -> bool:
+    """Return `True` when non-empty text lacks sufficient Arabic alphabetic content."""
+    stripped = text.strip()
+    if not stripped:
+        return False
+
+    alpha_chars = [ch for ch in stripped if ch.isalpha()]
+    if not alpha_chars:
+        return True
+
+    arabic_count = sum(1 for ch in alpha_chars if _is_arabic_letter(ch))
+    return (arabic_count / len(alpha_chars)) < min_arabic_ratio
+
+
+def _is_malformed_multiline(raw_output: str) -> bool:
+    stripped = raw_output.strip()
+    if not stripped:
+        return False
+    if "```" in stripped or "<think>" in stripped.lower():
+        return True
+    non_empty_lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+    if len(non_empty_lines) > 1:
+        return True
+    return bool(_INLINE_PREFIX_RE.match(non_empty_lines[0]))
+
+
+def detect_degenerate_outputs(
+    raw_outputs: Sequence[str],
+    parsed_outputs: Sequence[str] | None = None,
+    norm_config: NormalizationConfig | None = None,
+) -> dict[str, Any]:
+    """Compute counts and rates for degenerate LLM generation failure modes.
+
+    Tracked failure categories:
+    - `empty`: parsed output is empty.
+    - `malformed_multiline`: raw output contains extra lines, code fences, or chatter prefixes.
+    - `repetitive`: parsed output contains repeated tokens, n-grams, or character loops.
+    - `non_arabic`: non-empty parsed output is predominantly non-Arabic (e.g., English).
+    """
+    parsed = (
+        list(parsed_outputs)
+        if parsed_outputs is not None
+        else [parse_model_output(raw, norm_config=norm_config) for raw in raw_outputs]
+    )
+    if len(parsed) != len(raw_outputs):
+        raise ValueError(
+            f"Length mismatch between raw_outputs ({len(raw_outputs)}) "
+            f"and parsed_outputs ({len(parsed)})."
+        )
+
+    total = len(raw_outputs)
+    empty_count = 0
+    malformed_count = 0
+    repetitive_count = 0
+    non_arabic_count = 0
+    any_count = 0
+
+    for raw, clean in zip(raw_outputs, parsed):
+        is_empty = len(clean.strip()) == 0
+        is_malformed = _is_malformed_multiline(raw)
+        is_rep = has_repetitive_ngrams(clean)
+        is_non_ar = is_non_arabic(clean)
+
+        if is_empty:
+            empty_count += 1
+        if is_malformed:
+            malformed_count += 1
+        if is_rep:
+            repetitive_count += 1
+        if is_non_ar:
+            non_arabic_count += 1
+        if is_empty or is_malformed or is_rep or is_non_ar:
+            any_count += 1
+
+    denom = total if total > 0 else 1
+    return {
+        "total": total,
+        "empty_count": empty_count,
+        "empty_rate": empty_count / denom if total > 0 else 0.0,
+        "malformed_multiline_count": malformed_count,
+        "malformed_multiline_rate": malformed_count / denom if total > 0 else 0.0,
+        "repetitive_count": repetitive_count,
+        "repetitive_rate": repetitive_count / denom if total > 0 else 0.0,
+        "non_arabic_count": non_arabic_count,
+        "non_arabic_rate": non_arabic_count / denom if total > 0 else 0.0,
+        "any_degenerate_count": any_count,
+        "any_degenerate_rate": any_count / denom if total > 0 else 0.0,
+    }

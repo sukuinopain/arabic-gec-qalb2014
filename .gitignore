@@ -1,0 +1,26 @@
+# QALB-2014 Dataset & Official Scorer Scripts (NEVER commit licensed data)
+data/
+m2Scripts/
+QALB-*/
+*.zip
+*.m2
+*.sent
+*.cor
+*.column
+
+# Experiment Artifacts & Model Checkpoints
+outputs/
+checkpoints/
+
+# Python Environments & Bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Notebooks & OS Metadata
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
