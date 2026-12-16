@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
 
-from src.config import NormalizationConfig, ProjectConfig, set_global_seed
+from src.config import DecodingConfig, NormalizationConfig, ProjectConfig, set_global_seed
 from src.data_utils import (
     GECExample,
     ResponseOnlyDataCollator,
@@ -21,6 +22,7 @@ from src.data_utils import (
     strip_leading_id,
     verify_split_count,
 )
+from src.generation import build_generation_kwargs, compute_bounded_max_new_tokens
 from src.metrics import (
     check_m2_scorer_compatibility,
     compute_edit_rate,
@@ -29,7 +31,14 @@ from src.metrics import (
     run_m2_scorer,
     run_no_correction_baseline,
 )
-from src.parser import detect_degenerate_outputs, normalize_text, parse_model_output
+from src.parser import (
+    cap_output_length,
+    detect_degenerate_outputs,
+    normalize_text,
+    parse_model_output,
+    sanitize_generation_output,
+    truncate_repetition_loop,
+)
 
 
 def test_strip_leading_id_variants() -> None:
@@ -354,6 +363,83 @@ def test_no_correction_baseline_and_artifacts(tmp_path: Path) -> None:
     assert "0.0000" in md
 
 
+def test_anti_repetition_and_generation_guardrails() -> None:
+    decoding = DecodingConfig()
+    assert decoding.do_sample is False
+    assert 1.12 <= decoding.repetition_penalty <= 1.15
+    assert 4 <= decoding.no_repeat_ngram_size <= 5
+
+    short_cap = compute_bounded_max_new_tokens([10], decoding)
+    long_cap = compute_bounded_max_new_tokens([400], decoding)
+    assert decoding.min_new_tokens_cap <= short_cap < decoding.max_new_tokens
+    assert long_cap == decoding.max_new_tokens
+
+    kwargs = build_generation_kwargs(decoding, max_new_tokens=short_cap, pad_token_id=0, eos_token_id=1)
+    assert kwargs["do_sample"] is False
+    assert kwargs["repetition_penalty"] == decoding.repetition_penalty
+    assert kwargs["no_repeat_ngram_size"] == decoding.no_repeat_ngram_size
+    assert "temperature" not in kwargs
+    assert "top_p" not in kwargs
+
+    clean_sent = "ذهب الولد إلى المدرسة في الصباح الباكر ."
+    untouched, rep_flag = truncate_repetition_loop(clean_sent)
+    assert untouched == clean_sent
+    assert rep_flag is False
+
+    spam = "ذهب الولد إلى المدرسة " + " ".join(["في الصباح الباكر جدا"] * 40)
+    capped_rep, rep_flag2 = truncate_repetition_loop(spam)
+    assert rep_flag2 is True
+    assert len(capped_rep.split()) < 20
+
+    capped_len, len_flag = cap_output_length(" ".join(["كلمة"] * 100), "جملة قصيرة")
+    assert len_flag is True
+    assert len(capped_len.split()) < 100
+
+    sanitized, flags = sanitize_generation_output(spam, source_text="ذهب الولد الى المدرسة")
+    assert flags["repetition_capped"] is True
+    assert len(sanitized.split()) < 20
+
+
+def test_m2_scorer_handles_pathological_repetition_fast(tmp_path: Path) -> None:
+    gold_m2 = tmp_path / "pathological.m2"
+    gold_m2.write_text(
+        "S انا ذاهب الى المدرسة\n"
+        "A 0 1|||edit|||أنا|||REQUIRED|||-NONE-|||0\n"
+        "A 2 3|||edit|||إلى|||REQUIRED|||-NONE-|||0\n"
+        "\n"
+        "S هذا نص قصير جدا\n"
+        "A 3 3|||add_token_before|||.|||REQUIRED|||-NONE-|||0\n",
+        encoding="utf-8",
+    )
+    spam_line = " ".join(["كلمة مكررة جدا"] * 85)
+    hyp_file = tmp_path / "pathological.hyp"
+    hyp_file.write_text(
+        "أنا ذاهب إلى المدرسة\n"
+        f"{spam_line}\n",
+        encoding="utf-8",
+    )
+
+    t0 = time.perf_counter()
+    scores = run_m2_scorer(
+        hyp_path=hyp_file,
+        gold_m2_path=gold_m2,
+        m2_script_path=None,
+        mode="dev",
+        beta=0.5,
+        max_seconds_per_sentence=2.0,
+        max_graph_vertices=800,
+        max_token_product=10000,
+    )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 5.0
+    assert 0.0 <= scores["precision"] <= 1.0
+    assert 0.0 <= scores["recall"] <= 1.0
+    assert 0.0 <= scores["f1"] <= 1.0
+    assert 0.0 <= scores["f0_5"] <= 1.0
+    assert "capped_sentences" in scores
+    assert "skipped_sentences" in scores
+
+
 def test_notebooks_are_valid_json() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     for nb_name in (
@@ -375,4 +461,5 @@ def test_notebooks_are_valid_json() -> None:
         assert "https://github.com/sukuinopain/arabic-gec-qalb2014.git" in joined_sources
         assert '"remote", "set-url", "origin", REPO_URL' in joined_sources
         assert "m2scorer_py3" in joined_sources
+        assert "generate_gec_predictions" in joined_sources
         assert "resolve_m2_scorer" not in joined_sources

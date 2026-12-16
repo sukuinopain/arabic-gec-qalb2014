@@ -143,6 +143,9 @@ def main(argv=None):
     ignore_whitespace_casing = False
     verbose = False
     very_verbose = False
+    max_seconds_per_sentence = None
+    max_graph_vertices = None
+    max_token_product = None
 
     cli_args = sys.argv[1:] if argv is None else argv
     opts, args = getopt(
@@ -154,6 +157,9 @@ def main(argv=None):
             "verbose",
             "ignore_whitespace_casing",
             "very_verbose",
+            "max_seconds_per_sentence=",
+            "max_graph_vertices=",
+            "max_token_product=",
         ],
     )
     for o, v in opts:
@@ -167,6 +173,12 @@ def main(argv=None):
             beta = float(v)
         elif o == "--ignore_whitespace_casing":
             ignore_whitespace_casing = True
+        elif o == "--max_seconds_per_sentence":
+            max_seconds_per_sentence = float(v)
+        elif o == "--max_graph_vertices":
+            max_graph_vertices = int(v)
+        elif o == "--max_token_product":
+            max_token_product = int(v)
         else:
             print("Unknown option :", o, file=sys.stderr)
             print_usage()
@@ -187,7 +199,7 @@ def main(argv=None):
     with smart_open(system_file, "r") as fin:
         system_sentences = [line.strip() for line in fin.readlines()]
 
-    p, r, f1 = levenshtein.batch_multi_pre_rec_f1(
+    p, r, f1, stats = levenshtein.batch_multi_pre_rec_f1(
         system_sentences,
         source_sentences,
         gold_edits,
@@ -196,11 +208,18 @@ def main(argv=None):
         ignore_whitespace_casing,
         verbose,
         very_verbose,
+        max_seconds_per_sentence=max_seconds_per_sentence,
+        max_graph_vertices=max_graph_vertices,
+        max_token_product=max_token_product,
+        return_stats=True,
     )
 
     print("Precision   : %.4f" % p)
     print("Recall      : %.4f" % r)
     print("F_%.1f       : %.4f" % (beta, f1))
+    if stats["capped_sentences"] > 0 or stats["skipped_sentences"] > 0:
+        print("Capped_Sent : %d" % stats["capped_sentences"])
+        print("Skipped_Sent: %d" % stats["skipped_sentences"])
 
 
 if __name__ == "__main__":

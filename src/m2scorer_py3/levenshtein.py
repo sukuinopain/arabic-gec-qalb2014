@@ -19,6 +19,8 @@
 
 import re
 import sys
+import time
+from collections import defaultdict, deque
 from copy import deepcopy
 
 try:
@@ -178,17 +180,42 @@ def batch_multi_pre_rec_f1(
     ignore_whitespace_casing=False,
     verbose=False,
     very_verbose=False,
+    max_seconds_per_sentence=None,
+    max_graph_vertices=None,
+    max_token_product=None,
+    return_stats=False,
 ):
     assert len(candidates) == len(sources) == len(gold_edits)
     stat_correct = 0.0
     stat_proposed = 0.0
     stat_gold = 0.0
+    capped_sentences = 0
+    skipped_sentences = 0
     i = 0
     for candidate, source, golds_set in zip(candidates, sources, gold_edits):
         i = i + 1
         # Candidate system edit extraction
         candidate_tok = candidate.split()
         source_tok = source.split()
+        if (
+            max_token_product is not None
+            and len(source_tok) * len(candidate_tok) > max_token_product
+        ):
+            skipped_sentences += 1
+            if verbose:
+                print(
+                    f"Skipping sentence {i}: token product "
+                    f"{len(source_tok) * len(candidate_tok)} > {max_token_product}",
+                    file=sys.stderr,
+                )
+            continue
+
+        sent_deadline = (
+            time.perf_counter() + max_seconds_per_sentence
+            if max_seconds_per_sentence is not None
+            else None
+        )
+
         lmatrix1, backpointers1 = levenshtein_matrix(source_tok, candidate_tok, 1, 1, 1)
         lmatrix2, backpointers2 = levenshtein_matrix(source_tok, candidate_tok, 1, 1, 2)
 
@@ -204,9 +231,28 @@ def batch_multi_pre_rec_f1(
             print("backpointers 1:", backpointers1)
             print("backpointers 2:", backpointers2)
             print("edits (w/o transitive arcs):", edits)
-        V, E, dist, edits = transitive_arcs(
-            V, E, dist, edits, max_unchanged_words, very_verbose
-        )
+
+        if max_graph_vertices is not None and len(V) > max_graph_vertices:
+            capped_sentences += 1
+            if verbose:
+                print(
+                    f"Capping sentence {i}: graph vertices {len(V)} > {max_graph_vertices}; "
+                    "skipping transitive arcs.",
+                    file=sys.stderr,
+                )
+        else:
+            V, E, dist, edits, was_capped = transitive_arcs(
+                V,
+                E,
+                dist,
+                edits,
+                max_unchanged_words,
+                very_verbose,
+                deadline=sent_deadline,
+                return_capped=True,
+            )
+            if was_capped:
+                capped_sentences += 1
 
         # Find measures maximizing current cumulative F1; local: current annotator only
         sqbeta = beta * beta
@@ -311,6 +357,17 @@ def batch_multi_pre_rec_f1(
         print("P =", p)
         print("R =", r)
         print("F_%.1f =" % beta, f1)
+    if return_stats:
+        return (
+            p,
+            r,
+            f1,
+            {
+                "capped_sentences": capped_sentences,
+                "skipped_sentences": skipped_sentences,
+                "total_sentences": len(candidates),
+            },
+        )
     return (p, r, f1)
 
 
@@ -625,20 +682,43 @@ def get_distance(dist, v1, v2):
         return float("inf")
 
 
-# find maximally matching edit sequence through the graph using bellman-ford
+# find maximally matching edit sequence through the graph using DAG DP / Bellman-Ford
 def best_edit_seq_bf(V, E, dist, edits, verby_verbose=False):
-    thisdist = {}
+    thisdist = {v: float("inf") for v in V}
     path = {}
-    for v in V:
-        thisdist[v] = float("inf")
     thisdist[(0, 0)] = 0
-    for i in range(len(V) - 1):
-        for edge in E:
-            v = edge[0]
-            w = edge[1]
-            if thisdist[v] + dist[edge] < thisdist[w]:
-                thisdist[w] = thisdist[v] + dist[edge]
-                path[w] = v
+    out_edges = defaultdict(list)
+    is_dag_sorted = True
+    for edge in E:
+        v, w = edge
+        out_edges[v].append(edge)
+        if v >= w:
+            is_dag_sorted = False
+
+    if is_dag_sorted:
+        for v in sorted(V):
+            dv = thisdist[v]
+            if dv == float("inf"):
+                continue
+            for edge in out_edges[v]:
+                w = edge[1]
+                cand = dv + dist[edge]
+                if cand < thisdist[w]:
+                    thisdist[w] = cand
+                    path[w] = v
+    else:
+        for _ in range(len(V) - 1):
+            updated = False
+            for edge in E:
+                v = edge[0]
+                w = edge[1]
+                if thisdist[v] + dist[edge] < thisdist[w]:
+                    thisdist[w] = thisdist[v] + dist[edge]
+                    path[w] = v
+                    updated = True
+            if not updated:
+                break
+
     # backtrack
     v = sorted(V)[-1]
     editSeq = []
@@ -807,51 +887,77 @@ def set_weights(E, dist, edits, gold_edits, verbose=False, very_verbose=False):
 
 
 # add transitive arcs
-def transitive_arcs(V, E, dist, edits, max_unchanged_words=2, very_verbose=False):
+def transitive_arcs(
+    V,
+    E,
+    dist,
+    edits,
+    max_unchanged_words=2,
+    very_verbose=False,
+    deadline=None,
+    return_capped=False,
+):
     if very_verbose:
         print("-- Add transitive arcs --")
-    for k in range(len(V)):
-        vk = V[k]
+    in_nbrs = defaultdict(list)
+    out_nbrs = defaultdict(list)
+    for vi, vj in E:
+        out_nbrs[vi].append(vj)
+        in_nbrs[vj].append(vi)
+
+    capped = False
+    for vk in V:
+        if deadline is not None and time.perf_counter() > deadline:
+            capped = True
+            break
         if very_verbose:
             print("v _k :", vk)
 
-        for i in range(len(V)):
-            vi = V[i]
-            if very_verbose:
-                print("v _i :", vi)
-            try:
-                eik = edits[(vi, vk)]
-            except KeyError:
+        in_list = list(in_nbrs.get(vk, ()))
+        out_list = list(out_nbrs.get(vk, ()))
+        for vi in in_list:
+            if deadline is not None and time.perf_counter() > deadline:
+                capped = True
+                break
+            eik = edits.get((vi, vk))
+            if eik is None:
                 continue
-            for j in range(len(V)):
-                vj = V[j]
-                if very_verbose:
-                    print("v _j :", vj)
-                try:
-                    ekj = edits[(vk, vj)]
-                except KeyError:
+            dik = dist.get((vi, vk), float("inf"))
+            for vj in out_list:
+                ekj = edits.get((vk, vj))
+                if ekj is None:
                     continue
-                dik = get_distance(dist, vi, vk)
-                dkj = get_distance(dist, vk, vj)
-                if dik + dkj < get_distance(dist, vi, vj):
+                dkj = dist.get((vk, vj), float("inf"))
+                if dik + dkj < dist.get((vi, vj), float("inf")):
                     eij = merge_edits(eik, ekj)
                     if eij[-1] <= max_unchanged_words:
                         if very_verbose:
                             print(" add new arcs v_i -> v_j:", eij)
-                        E.append((vi, vj))
+                        if (vi, vj) not in edits:
+                            E.append((vi, vj))
+                            out_nbrs[vi].append(vj)
+                            in_nbrs[vj].append(vi)
                         dist[(vi, vj)] = dik + dkj
                         edits[(vi, vj)] = eij
+        if capped:
+            break
+
     # remove noop transitive arcs
     if very_verbose:
         print("-- Remove transitive noop arcs --")
-    for edge in list(E):
+    kept_edges = []
+    for edge in E:
         e = edits[edge]
         if e[0] == "noop" and dist[edge] > 1:
             if very_verbose:
                 print(" remove noop arc v_i -> vj:", edge)
-            E.remove(edge)
             dist[edge] = float("inf")
             del edits[edge]
+        else:
+            kept_edges.append(edge)
+    E[:] = kept_edges
+    if return_capped:
+        return (V, E, dist, edits, capped)
     return (V, E, dist, edits)
 
 
@@ -930,47 +1036,44 @@ def merge_edits(e1, e2, joiner=" "):
 # build edit graph
 def edit_graph(levi_matrix, backpointers):
     V = []
+    V_set = set()
     E = []
     dist = {}
     edits = {}
     # breadth-first search through the matrix
     v_start = (len(levi_matrix) - 1, len(levi_matrix[0]) - 1)
-    queue = [v_start]
-    while len(queue) > 0:
-        v = queue[0]
-        queue = queue[1:]
-        if v in V:
+    queue = deque([v_start])
+    queued = {v_start}
+    while queue:
+        v = queue.popleft()
+        if v in V_set:
             continue
+        V_set.add(v)
         V.append(v)
-        try:
-            for vnext_edits in backpointers[v]:
+        bp = backpointers.get(v)
+        if bp:
+            for vnext_edits in bp:
                 vnext = vnext_edits[0]
                 edit_next = vnext_edits[1]
                 E.append((vnext, v))
                 dist[(vnext, v)] = 1
                 edits[(vnext, v)] = edit_next
-                if vnext not in queue:
+                if vnext not in queued:
+                    queued.add(vnext)
                     queue.append(vnext)
-        except KeyError:
-            pass
     return (V, E, dist, edits)
 
 
 # merge two lattices, vertices, edges, and distance and edit table
 def merge_graph(V1, V2, E1, E2, dist1, dist2, edits1, edits2):
     # vertices
-    V = deepcopy(V1)
-    for v in V2:
-        if v not in V:
-            V.append(v)
-    V = sorted(V)
+    V = sorted(set(V1) | set(V2))
+    V_set = set(V)
 
     # edges
-    E = E1
-    for e in E2:
-        if e not in V:
-            E.append(e)
-    E = sorted(E)
+    E = list(E1)
+    E.extend(e for e in E2 if e not in V_set)
+    E.sort()
 
     # distances
     dist = deepcopy(dist1)

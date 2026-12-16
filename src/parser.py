@@ -129,6 +129,85 @@ def parse_model_output(
     return normalize_text(selected, config=norm_config)
 
 
+def truncate_repetition_loop(
+    text: str,
+    ngram_size: int = 4,
+    max_ngram_repeats: int = 2,
+    max_consecutive_token: int = 3,
+) -> tuple[str, bool]:
+    """Truncate runaway consecutive-token or n-gram repetition loops cleanly."""
+    tokens = text.split()
+    if not tokens:
+        return text, False
+
+    gram_counts: Counter[tuple[str, ...]] = Counter()
+    run = 0
+    prev_tok: str | None = None
+
+    for idx, tok in enumerate(tokens):
+        if tok == prev_tok:
+            run += 1
+        else:
+            run = 1
+            prev_tok = tok
+
+        if run > max_consecutive_token:
+            return " ".join(tokens[:idx]), True
+
+        if ngram_size > 0 and idx >= ngram_size - 1:
+            start = idx - ngram_size + 1
+            gram = tuple(tokens[start : idx + 1])
+            if start >= ngram_size:
+                prev_gram = tuple(tokens[start - ngram_size : start])
+                if gram == prev_gram:
+                    return " ".join(tokens[:start]), True
+            gram_counts[gram] += 1
+            if gram_counts[gram] > max_ngram_repeats:
+                return " ".join(tokens[:start]), True
+
+    return " ".join(tokens), False
+
+
+def cap_output_length(
+    text: str,
+    source_text: str,
+    max_word_ratio: float = 2.0,
+    min_word_cap: int = 20,
+    word_buffer: int = 16,
+) -> tuple[str, bool]:
+    """Cap output word length relative to source length to prevent runaway outputs."""
+    words = text.split()
+    max_words = max(min_word_cap, int(len(source_text.split()) * max_word_ratio) + word_buffer)
+    if len(words) > max_words:
+        return " ".join(words[:max_words]), True
+    return text, False
+
+
+def sanitize_generation_output(
+    raw_output: str,
+    source_text: str | None = None,
+    norm_config: NormalizationConfig | None = None,
+    cap_repetitions: bool = True,
+    max_word_ratio: float = 2.0,
+) -> tuple[str, dict[str, bool]]:
+    """Parse, normalize, and apply anti-repetition and length guardrails to model output."""
+    cleaned = parse_model_output(raw_output, norm_config=norm_config)
+    rep_capped = False
+    len_capped = False
+
+    if cap_repetitions and cleaned:
+        cleaned, rep_capped = truncate_repetition_loop(cleaned)
+
+    if source_text is not None and cleaned:
+        cleaned, len_capped = cap_output_length(
+            cleaned,
+            source_text=source_text,
+            max_word_ratio=max_word_ratio,
+        )
+
+    return cleaned, {"repetition_capped": rep_capped, "length_capped": len_capped}
+
+
 def has_repetitive_ngrams(
     text: str,
     ngram_size: int = 3,

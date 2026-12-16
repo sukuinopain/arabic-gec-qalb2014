@@ -22,6 +22,8 @@ from src.parser import detect_degenerate_outputs, normalize_text
 _PRECISION_RE = re.compile(r"Precision\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
 _RECALL_RE = re.compile(r"Recall\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
 _FBETA_RE = re.compile(r"F_([0-9]*\.?[0-9]+)\s*:\s*([0-9]*\.?[0-9]+)", re.IGNORECASE)
+_CAPPED_RE = re.compile(r"Capped_Sent\s*:\s*(\d+)", re.IGNORECASE)
+_SKIPPED_RE = re.compile(r"Skipped_Sent\s*:\s*(\d+)", re.IGNORECASE)
 DEFAULT_PY3_M2_SCORER: Path = Path(__file__).resolve().parent / "m2scorer_py3" / "m2scorer.py"
 
 
@@ -117,8 +119,8 @@ def compute_f_beta(precision: float, recall: float, beta: float) -> float:
     return (1.0 + beta_sq) * precision * recall / denom
 
 
-def parse_m2_stdout(stdout: str) -> dict[str, float]:
-    """Parse Precision, Recall, F1, and F0.5 from `m2scorer.py` stdout."""
+def parse_m2_stdout(stdout: str) -> dict[str, float | int]:
+    """Parse Precision, Recall, F1, F0.5, and optional capped/skipped counts from stdout."""
     p_match = _PRECISION_RE.search(stdout)
     r_match = _RECALL_RE.search(stdout)
     if not p_match or not r_match:
@@ -144,11 +146,16 @@ def parse_m2_stdout(stdout: str) -> dict[str, float]:
     if f1 is None:
         f1 = compute_f_beta(precision, recall, beta=1.0)
 
+    capped_match = _CAPPED_RE.search(stdout)
+    skipped_match = _SKIPPED_RE.search(stdout)
+
     return {
         "precision": precision,
         "recall": recall,
         "f1": f1,
         "f0_5": f0_5,
+        "capped_sentences": int(capped_match.group(1)) if capped_match else 0,
+        "skipped_sentences": int(skipped_match.group(1)) if skipped_match else 0,
     }
 
 
@@ -220,6 +227,9 @@ def run_m2_scorer(
     timeout_seconds: int | None = None,
     ignore_whitespace_casing: bool = False,
     allow_py3_fallback: bool = True,
+    max_seconds_per_sentence: float | None = None,
+    max_graph_vertices: int | None = None,
+    max_token_product: int | None = None,
 ) -> dict[str, Any]:
     """Run M2 scoring on a hypothesis file against a gold `.m2` file.
 
@@ -228,23 +238,27 @@ def run_m2_scorer(
         gold_m2_path: Gold `.m2` reference file.
         m2_script_path: Path to `m2scorer.py`. If `None`, uses the bundled
             Python 3 port at `src/m2scorer_py3/m2scorer.py`.
-        mode: `"dev"` (defaults to 180s time limit for fast iteration) or
-            `"test"` (no timeout limit, official final evaluation).
+        mode: `"dev"` (defaults to 300s total / 5s per-sentence guard for fast iteration)
+            or `"test"` (no total timeout limit, 15s per-sentence guard).
         beta: F-measure beta (`0.5` is primary metric for GEC).
         max_unchanged_words: M2 `--max_unchanged_words` parameter.
         timeout_seconds: Explicit timeout override in seconds.
         ignore_whitespace_casing: Pass `--ignore_whitespace_casing` when True.
         allow_py3_fallback: If `True` and `m2_script_path` requires Python 2 but
             `python2` is not installed, fall back to the bundled Python 3 port.
+        max_seconds_per_sentence: Per-sentence transitive-arc time budget (Py3 port).
+        max_graph_vertices: Max graph vertices before skipping transitive closure (Py3 port).
+        max_token_product: Max `len(src) * len(hyp)` before skipping sentence (Py3 port).
 
     Returns:
         Dictionary containing `precision`, `recall`, `f1`, `f0_5`, `mode`,
-        `runtime_seconds`, `used_py3_port`, `fallback_note`, and raw `stdout`.
+        `capped_sentences`, `skipped_sentences`, `runtime_seconds`,
+        `used_py3_port`, `fallback_note`, and raw `stdout`.
     """
     if mode not in ("dev", "test"):
         raise ValueError(f"Invalid M2 scorer mode '{mode}'. Expected 'dev' or 'test'.")
 
-    effective_timeout = (180 if mode == "dev" else None) if timeout_seconds is None else timeout_seconds
+    effective_timeout = (300 if mode == "dev" else None) if timeout_seconds is None else timeout_seconds
 
     hyp_file = Path(hyp_path)
     gold_file = Path(gold_m2_path)
@@ -297,6 +311,34 @@ def run_m2_scorer(
     ]
     if ignore_whitespace_casing:
         cmd.append("--ignore_whitespace_casing")
+
+    if used_py3_port:
+        eff_sent_sec = (
+            (5.0 if mode == "dev" else 15.0)
+            if max_seconds_per_sentence is None
+            else max_seconds_per_sentence
+        )
+        eff_max_verts = (
+            (1500 if mode == "dev" else 3000)
+            if max_graph_vertices is None
+            else max_graph_vertices
+        )
+        eff_max_prod = (
+            (120000 if mode == "dev" else 250000)
+            if max_token_product is None
+            else max_token_product
+        )
+        cmd.extend(
+            [
+                "--max_seconds_per_sentence",
+                str(eff_sent_sec),
+                "--max_graph_vertices",
+                str(eff_max_verts),
+                "--max_token_product",
+                str(eff_max_prod),
+            ]
+        )
+
     cmd.extend([str(hyp_file), str(gold_file)])
 
     env = os.environ.copy()
