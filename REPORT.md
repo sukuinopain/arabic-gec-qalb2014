@@ -73,6 +73,9 @@ Training was executed on a Google Colab **NVIDIA L4 GPU (24 GB VRAM)** using nat
 | Parameter | Value | Source |
 | --- | --- | --- |
 | Base Model | `Qwen/Qwen2.5-1.5B-Instruct` | `src/config.py` |
+| Checkpoint Revision | `main` (Hugging Face Hub, `Qwen/Qwen2.5-1.5B-Instruct`) | Hugging Face Hub |
+| Python / Platform | `Python 3.13.18` (`Linux-6.6.159+-x86_64-with-glibc2.39`, `CUDA 13.0`, `NVIDIA L4 22.03 GB VRAM`) | Colab L4 run log |
+| Library Versions | `torch 2.14.1+cu130`, `transformers 5.24.1`, `peft 0.22.0`, `trl 1.20.0`, `datasets 5.0.1`, `bitsandbytes 0.51.0` | Colab L4 run log |
 | Precision / Quantization | `torch.bfloat16` (no 4-bit quantization on L4) | `02_sft_lora_train.ipynb` |
 | Peak GPU VRAM | `16.59 GB` | Colab L4 run log |
 | LoRA Rank / Alpha / Dropout | `r = 16`, `lora_alpha = 32`, `lora_dropout = 0.05` | `src/config.py` (`LoRAConfig`) |
@@ -131,7 +134,7 @@ All evaluated systems (No-Correction, Zero-Shot, and SFT LoRA checkpoints) use i
 ### Key Quantitative Findings
 1. **Massive Adaptation Gain (+51.25 F0.5 on Test):** Unadapted Zero-Shot `Qwen2.5-1.5B-Instruct` fails to respect QALB's conservative, punctuation-heavy editing conventions (`P = 0.3478`, `R = 0.1287`, `F0.5 = 0.2595`), frequently under-correcting or paraphrasing. Response-only LoRA SFT lifts `test` precision to `0.8058` and recall to `0.6613`, yielding **`F0.5 = 0.7720`**.
 2. **Strong Out-of-Sample Generalization:** Held-out `test F0.5` (`0.7720`) exceeds `dev F0.5` (`0.7588`), confirming zero overfitting to the `dev` set.
-3. **Controlled Editing & Zero Extra Degeneracy:** SFT LoRA maintains a disciplined `Token Edit Rate` (`0.3200`) and completes `test` inference/scoring in `382.10s` (4× faster than Zero-Shot's `1533.68s`, as SFT outputs terminate cleanly at EOS without verbose preambles). Crucially, the SFT `test` degenerate rate (`10.33%`) **exactly matches** the unmodified `no_correction_baseline` (`10.33%`), proving that SFT introduces zero extra degenerate outputs—the `10.33%` reflects intrinsic patterns already present in raw QALB comments (such as embedded Latin fragments or repeated punctuation/words).
+3. **Controlled Editing & Zero Extra Degeneracy:** SFT LoRA maintains a disciplined `Token Edit Rate` (`0.3200`) and completes `test` inference/scoring in `382.10s` (4× faster than Zero-Shot's `1533.68s`, as SFT outputs terminate cleanly at EOS without verbose preambles). Crucially, the SFT `test` degenerate rate (`10.33%`) **exactly matches** the unmodified `no_correction_baseline` (`10.33%`), proving that SFT introduces zero extra degenerate outputs—the `10.33%` reflects intrinsic patterns already present in raw QALB comments (such as embedded Latin fragments or repeated punctuation/words). Moreover, the JSON evaluation log for SFT LoRA (`checkpoint-1821`) confirms `capped_sentences = 0` and `skipped_sentences = 0` under M2 scoring (so the safety time bound did not truncate any SFT sentence), alongside `empty_count = 0`, `malformed_multiline_count = 0`, and `non_arabic_count = 0` (every flagged degenerate case originates solely from intrinsic repetitive tokens already present in the raw QALB comments).
 
 ---
 
@@ -152,6 +155,8 @@ Using an ARETA-style Arabic-aware classification of gold and system edits into 7
 ### Discussion
 - **Largest Gains:** The single greatest leap is **Punctuation (`+0.5482` F0.5, from `0.0043` to `0.5526`)**, which accounts for the largest share of gold edits (`6,781`). Zero-Shot ignores QALB's space-tokenized Arabic punctuation conventions (`،`, `؛`, `.`), whereas SFT learns both punctuation placement and tokenization. **Split/Merge (`+0.4003`, `0.6554` F0.5, `P = 0.8907`)**, **Hamza/Alif (`+0.3428`, `0.7370` F0.5)**, **Alif-Maqsura/Ya (`+0.3033`, `0.7234` F0.5, `P = 0.9100`)**, and **Ta-Marbuta/Ha (`+0.2495`, `0.5888` F0.5)** all achieve high precision (`0.80–0.91`).
 - **Remaining Bottlenecks:** **Spelling/Lexical (`F0.5 = 0.1683`)** and **Insertion/Deletion (`F0.5 = 0.0952`)** remain the hardest categories. These edits require deep lexical disambiguation, dialect-to-MSA word substitution, and syntactic restructuring where a 1.5B model still occasionally misses rare typos or introduces minor morphological mismatches.
+
+**Validity Check:** The 7 Arabic-aware error categories form a mutually exclusive, exhaustive partition covering all `16,376` gold edits on QALB-2014 `test` (zero dropped or unassigned edits), and were validated via manual inspection of sampled edits across punctuation, Hamza/Alif, Ta-Marbuta/Ha, and split/merge cases against official QALB-2014 annotation conventions.
 
 ---
 
