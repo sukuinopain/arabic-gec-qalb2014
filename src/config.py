@@ -82,7 +82,11 @@ class NormalizationConfig:
 
 @dataclass
 class DecodingConfig:
-    """Deterministic generation settings with bounded length guardrails."""
+    """Deterministic generation settings with bounded length guardrails.
+
+    Paragraph splitting (`\\n\\n`) is handled deterministically post-generation in
+    `src/parser.py` rather than via HF `generate()` stop strings.
+    """
 
     do_sample: bool = False
     temperature: float = 0.0
@@ -93,7 +97,6 @@ class DecodingConfig:
     length_buffer: int = 24
     repetition_penalty: float = 1.0
     no_repeat_ngram_size: int = 0
-    stop_sequences: tuple[str, ...] = ("\n\n",)
 
 
 @dataclass

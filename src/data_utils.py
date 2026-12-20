@@ -15,7 +15,7 @@ _CORPUS_DOC_ID_RE = re.compile(
     re.IGNORECASE,
 )
 _SPACE_ID_RE = re.compile(
-    r"^(?:\d+(?:[._-]\d+)*|(?:DOC|ID|SENT|QALB)[A-Za-z0-9._-]*|[A-Za-z]{1,8}_\d+(?:_\d+)*(?:\.[A-Za-z0-9]+)?|[A-Za-z0-9_-]+\.(?:ar|txt|xml|sgm))$",
+    r"^(?:(?:DOC|ID|SENT|QALB)[A-Za-z0-9._-]*|[A-Za-z]{1,8}_\d+(?:_\d+)*(?:\.[A-Za-z0-9]+)?|[A-Za-z0-9_-]+\.(?:ar|txt|xml|sgm))$",
     re.IGNORECASE,
 )
 

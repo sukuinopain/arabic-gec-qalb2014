@@ -27,7 +27,7 @@ _SKIPPED_RE = re.compile(r"Skipped_Sent\s*:\s*(\d+)", re.IGNORECASE)
 DEFAULT_PY3_M2_SCORER: Path = Path(__file__).resolve().parent / "m2scorer_py3" / "m2scorer.py"
 DEV_SUBPROCESS_TIMEOUT_SECONDS: int = 600
 DEV_MAX_SECONDS_PER_SENTENCE: float = 1.0
-TEST_MAX_SECONDS_PER_SENTENCE: float = 2.0
+TEST_MAX_SECONDS_PER_SENTENCE: float | None = None
 
 
 def token_levenshtein_distance(
@@ -241,8 +241,9 @@ def run_m2_scorer(
         gold_m2_path: Gold `.m2` reference file.
         m2_script_path: Path to `m2scorer.py`. If `None`, uses the bundled
             Python 3 port at `src/m2scorer_py3/m2scorer.py`.
-        mode: `"dev"` (defaults to 300s total / 5s per-sentence guard for fast iteration)
-            or `"test"` (no total timeout limit, 15s per-sentence guard).
+        mode: `"dev"` (defaults to 600s total / 1.0s per-sentence / 1500 vertices /
+            120000 token-product guard for fast iteration) or `"test"` (unbounded official
+            scorer settings: no total timeout, vertex, token-product, or per-sentence time cap).
         beta: F-measure beta (`0.5` is primary metric for GEC).
         max_unchanged_words: M2 `--max_unchanged_words` parameter.
         timeout_seconds: Explicit timeout override in seconds.
@@ -320,6 +321,8 @@ def run_m2_scorer(
         cmd.append("--ignore_whitespace_casing")
 
     eff_sent_sec: float | None = None
+    eff_max_verts: int | None = None
+    eff_max_prod: int | None = None
     if used_py3_port:
         eff_sent_sec = (
             (DEV_MAX_SECONDS_PER_SENTENCE if mode == "dev" else TEST_MAX_SECONDS_PER_SENTENCE)
@@ -327,25 +330,21 @@ def run_m2_scorer(
             else max_seconds_per_sentence
         )
         eff_max_verts = (
-            (1500 if mode == "dev" else 3000)
+            (1500 if mode == "dev" else None)
             if max_graph_vertices is None
             else max_graph_vertices
         )
         eff_max_prod = (
-            (120000 if mode == "dev" else 250000)
+            (120000 if mode == "dev" else None)
             if max_token_product is None
             else max_token_product
         )
-        cmd.extend(
-            [
-                "--max_seconds_per_sentence",
-                str(eff_sent_sec),
-                "--max_graph_vertices",
-                str(eff_max_verts),
-                "--max_token_product",
-                str(eff_max_prod),
-            ]
-        )
+        if eff_sent_sec is not None:
+            cmd.extend(["--max_seconds_per_sentence", str(eff_sent_sec)])
+        if eff_max_verts is not None:
+            cmd.extend(["--max_graph_vertices", str(eff_max_verts)])
+        if eff_max_prod is not None:
+            cmd.extend(["--max_token_product", str(eff_max_prod)])
 
     cmd.extend([str(hyp_file), str(gold_file)])
 
@@ -377,6 +376,8 @@ def run_m2_scorer(
         "mode": mode,
         "timeout_seconds": effective_timeout,
         "max_seconds_per_sentence": eff_sent_sec,
+        "max_graph_vertices": eff_max_verts,
+        "max_token_product": eff_max_prod,
         "runtime_seconds": elapsed,
         "interpreter": interpreter,
         "script_path": str(script_to_run),

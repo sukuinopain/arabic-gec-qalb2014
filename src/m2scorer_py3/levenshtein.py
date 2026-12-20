@@ -202,6 +202,8 @@ def batch_multi_pre_rec_f1(
             and len(source_tok) * len(candidate_tok) > max_token_product
         ):
             skipped_sentences += 1
+            if golds_set:
+                stat_gold += min(len(g) for g in golds_set.values())
             if verbose:
                 print(
                     f"Skipping sentence {i}: token product "
@@ -1068,11 +1070,11 @@ def edit_graph(levi_matrix, backpointers):
 def merge_graph(V1, V2, E1, E2, dist1, dist2, edits1, edits2):
     # vertices
     V = sorted(set(V1) | set(V2))
-    V_set = set(V)
 
     # edges
+    E1_set = set(E1)
     E = list(E1)
-    E.extend(e for e in E2 if e not in V_set)
+    E.extend([e for e in E2 if e not in E1_set])
     E.sort()
 
     # distances

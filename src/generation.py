@@ -125,7 +125,7 @@ def generate_gec_predictions(
         ).to(model.device)
 
         src_tok_lengths = [
-            max(1, int(len(examples[idx].source.split()) * 1.6))
+            max(1, int(len(examples[idx].source.split()) * 2.2))
             for idx in batch_idx_list
         ]
         batch_max_new = compute_bounded_max_new_tokens(

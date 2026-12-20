@@ -37,6 +37,14 @@ _INTRO_LINE_RE = re.compile(
     r")$",
     re.IGNORECASE,
 )
+_INLINE_LABEL_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"(?:here\s+(?:is|are)\s+the\s+corrected(?:\s+(?:arabic\s+)?(?:sentence|text))?|corrected\s*(?:sentence|text|arabic)?|correction|output|answer)\s*[:：]\s*|"
+    r"(?:إليك\s+(?:ال)?جملة\s+(?:ال)?مصححة|إليك\s+(?:ال)?نص\s+(?:ال)?مصحح|إليك\s+التصحيح|فيما\s+يلي\s+(?:ال)?(?:جملة|نص|تصحيح)(?:\s+(?:ال)?مصحح(?:ة)?)?|هذه\s+هي\s+(?:ال)?جملة\s+(?:ال)?مصححة|(?:ال)?جملة\s+(?:ال)?مصححة|(?:ال)?نص\s+(?:ال)?مصحح|(?:ال)?تصحيح|(?:ال)?إجابة)\s*[:：]\s*"
+    r")",
+    re.IGNORECASE,
+)
+_LIST_BULLET_PREFIX_RE = re.compile(r"^(?:[-*•]|\d+[.)])\s+")
 _INLINE_PREFIX_RE = re.compile(
     r"^(?:"
     r"(?:here\s+(?:is|are)\s+the\s+corrected(?:\s+(?:arabic\s+)?(?:sentence|text))?|corrected\s*(?:sentence|text|arabic)?|correction|output|answer)\s*[:：]\s*|"
@@ -107,9 +115,14 @@ def _strip_outer_quotes(text: str) -> str:
     return current
 
 
+def _is_punct_only_token(token: str) -> bool:
+    return bool(token) and all(not ch.isalnum() for ch in token)
+
+
 def parse_model_output(
     raw_output: str,
     norm_config: NormalizationConfig | None = None,
+    source_text: str | None = None,
 ) -> str:
     """Deterministically extract and normalize ONLY the single corrected sentence.
 
@@ -138,7 +151,14 @@ def parse_model_output(
         if not lines:
             continue
 
-        lines[0] = _INLINE_PREFIX_RE.sub("", lines[0]).strip()
+        lines[0] = _INLINE_LABEL_PREFIX_RE.sub("", lines[0]).strip()
+        bullet_match = _LIST_BULLET_PREFIX_RE.match(lines[0])
+        if bullet_match:
+            prefix_tok = bullet_match.group(0).strip()
+            src_stripped = source_text.strip() if source_text is not None else ""
+            src_bullet = _LIST_BULLET_PREFIX_RE.match(src_stripped)
+            if not (src_bullet is not None and src_bullet.group(0).strip() == prefix_tok):
+                lines[0] = lines[0][bullet_match.end():].strip()
         lines = [line for line in lines if line]
         if not lines:
             continue
@@ -170,14 +190,18 @@ def truncate_repetition_loop(
     prev_tok: str | None = None
 
     for idx, tok in enumerate(tokens):
-        if tok == prev_tok:
-            run += 1
+        if _is_punct_only_token(tok):
+            run = 0
+            prev_tok = None
         else:
-            run = 1
-            prev_tok = tok
+            if tok == prev_tok:
+                run += 1
+            else:
+                run = 1
+                prev_tok = tok
 
-        if run > max_consecutive_token:
-            return " ".join(tokens[:idx]), True
+            if run > max_consecutive_token:
+                return " ".join(tokens[:idx]), True
 
         if ngram_size > 0 and idx >= ngram_size - 1:
             start = idx - ngram_size + 1
@@ -216,7 +240,11 @@ def sanitize_generation_output(
     max_word_ratio: float = 2.0,
 ) -> tuple[str, dict[str, bool]]:
     """Parse, normalize, and apply anti-repetition and length guardrails to model output."""
-    cleaned = parse_model_output(raw_output, norm_config=norm_config)
+    cleaned = parse_model_output(
+        raw_output,
+        norm_config=norm_config,
+        source_text=source_text,
+    )
     rep_capped = False
     len_capped = False
 

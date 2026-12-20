@@ -60,8 +60,8 @@ def test_strip_leading_id_variants() -> None:
         "العلم نور والجهل ظلام",
     )
     assert strip_leading_id("12345 الطقس جميل اليوم") == (
-        "12345",
-        "الطقس جميل اليوم",
+        None,
+        "12345 الطقس جميل اليوم",
     )
     assert strip_leading_id("ذهب الولد إلى المدرسة") == (
         None,
@@ -377,7 +377,7 @@ def test_anti_repetition_and_generation_guardrails() -> None:
     assert decoding.do_sample is False
     assert decoding.repetition_penalty == 1.0
     assert decoding.no_repeat_ngram_size == 0
-    assert "\n" not in decoding.stop_sequences
+    assert not hasattr(decoding, "stop_sequences")
 
     short_cap = compute_bounded_max_new_tokens([10], decoding)
     long_cap = compute_bounded_max_new_tokens([400], decoding)
@@ -465,7 +465,7 @@ def test_arabic_english_preamble_stripping() -> None:
 def test_m2_scorer_timeout_defaults(tmp_path: Path) -> None:
     assert DEV_SUBPROCESS_TIMEOUT_SECONDS == 600
     assert DEV_MAX_SECONDS_PER_SENTENCE == 1.0
-    assert TEST_MAX_SECONDS_PER_SENTENCE == 2.0
+    assert TEST_MAX_SECONDS_PER_SENTENCE is None
 
     gold_m2 = tmp_path / "defaults.m2"
     gold_m2.write_text(
@@ -478,10 +478,18 @@ def test_m2_scorer_timeout_defaults(tmp_path: Path) -> None:
     dev_res = run_m2_scorer(hyp_path=hyp_file, gold_m2_path=gold_m2, mode="dev")
     assert dev_res["timeout_seconds"] == 600
     assert dev_res["max_seconds_per_sentence"] == 1.0
+    assert dev_res["max_graph_vertices"] == 1500
+    assert dev_res["max_token_product"] == 120000
+    assert "capped_sentences" in dev_res
+    assert "skipped_sentences" in dev_res
 
     test_res = run_m2_scorer(hyp_path=hyp_file, gold_m2_path=gold_m2, mode="test")
     assert test_res["timeout_seconds"] is None
-    assert test_res["max_seconds_per_sentence"] == 2.0
+    assert test_res["max_seconds_per_sentence"] is None
+    assert test_res["max_graph_vertices"] is None
+    assert test_res["max_token_product"] is None
+    assert "capped_sentences" in test_res
+    assert "skipped_sentences" in test_res
 
 
 def test_transformers_v4_v5_compat_helpers() -> None:
@@ -569,3 +577,91 @@ def test_notebooks_are_valid_json() -> None:
             assert "Trainer(**trainer_kwargs)" in joined_sources
             assert "eval_strategy" in joined_sources
             assert "evaluation_strategy" not in joined_sources
+
+
+def test_merge_graph_no_duplicate_edges() -> None:
+    from src.m2scorer_py3 import levenshtein as m2_lev
+
+    e1 = [((0, 0), (1, 1)), ((1, 1), (2, 2))]
+    e2 = [((0, 0), (1, 1)), ((1, 1), (2, 2)), ((0, 0), (0, 1))]
+    V, E, _, _ = m2_lev.merge_graph(
+        [(0, 0), (1, 1), (2, 2)],
+        [(0, 0), (0, 1), (1, 1), (2, 2)],
+        e1,
+        e2,
+        {e: 1 for e in e1},
+        {e: 1 for e in e2},
+        {e: ("noop", 0, 0, "", "", 0) for e in e1},
+        {e: ("noop", 0, 0, "", "", 0) for e in e2},
+    )
+    assert len(E) == len(set(E))
+    assert len(E) == 3
+
+    src = ["انا", "ذاهب", "الى", "المدرسة"]
+    hyp = ["أنا", "ذاهب", "إلى", "المدرسة"]
+    lm1, bp1 = m2_lev.levenshtein_matrix(src, hyp, 1, 1, 1)
+    lm2, bp2 = m2_lev.levenshtein_matrix(src, hyp, 1, 1, 2)
+    V1, E1, d1, ed1 = m2_lev.edit_graph(lm1, bp1)
+    V2, E2, d2, ed2 = m2_lev.edit_graph(lm2, bp2)
+    _, merged_E, _, _ = m2_lev.merge_graph(V1, V2, E1, E2, d1, d2, ed1, ed2)
+    assert len(merged_E) == len(set(merged_E))
+
+
+def test_batch_multi_skipped_sentence_counts_gold_edits() -> None:
+    from src.m2scorer_py3 import levenshtein as m2_lev
+
+    sources = [" ".join(["كلمة"] * 10)]
+    candidates = [" ".join(["اخرى"] * 10)]
+    gold_edits = [
+        {
+            0: [(0, 1, "كلمة", ["أخرى"]), (1, 2, "كلمة", ["ثانية"])],
+            1: [(0, 1, "كلمة", ["أخرى"]), (1, 2, "كلمة", ["ثانية"]), (2, 3, "كلمة", ["ثالثة"])],
+        }
+    ]
+    p, r, f05, stats = m2_lev.batch_multi_pre_rec_f1(
+        candidates,
+        sources,
+        gold_edits,
+        max_unchanged_words=2,
+        beta=0.5,
+        max_token_product=50,
+        return_stats=True,
+    )
+    assert stats["skipped_sentences"] == 1
+    assert p == pytest.approx(1.0)
+    assert r == pytest.approx(0.0)
+    assert f05 == pytest.approx(0.0)
+
+
+def test_strip_leading_id_preserves_leading_numbers() -> None:
+    assert strip_leading_id("2011 كان عام التغيير") == (None, "2011 كان عام التغيير")
+    assert strip_leading_id("100% صحيح") == (None, "100% صحيح")
+    assert strip_leading_id("1001\t2011 كان عام التغيير") == ("1001", "2011 كان عام التغيير")
+    assert strip_leading_id("aj_0002821_0000004.ar 2011 كان عام التغيير") == (
+        "aj_0002821_0000004.ar",
+        "2011 كان عام التغيير",
+    )
+    assert strip_leading_id("S 2011 كان عام التغيير") == (None, "2011 كان عام التغيير")
+    assert strip_leading_id("DOC_7 نص تجريبي") == ("DOC_7", "نص تجريبي")
+
+
+def test_truncate_repetition_loop_preserves_arabic_ellipses_and_list_prefix() -> None:
+    ellipsis_spaced = "قال . . . . ثم ذهب إلى البيت"
+    out1, flag1 = truncate_repetition_loop(ellipsis_spaced)
+    assert out1 == ellipsis_spaced
+    assert flag1 is False
+
+    ellipsis_dots = "انتظر ... ... ... ... قليلا"
+    out2, flag2 = truncate_repetition_loop(ellipsis_dots)
+    assert out2 == ellipsis_dots
+    assert flag2 is False
+
+    exclaim = "هذا رائع ! ! ! ! حقا"
+    out3, flag3 = truncate_repetition_loop(exclaim)
+    assert out3 == exclaim
+    assert flag3 is False
+
+    assert parse_model_output("1. النص الصحيح .", source_text="1. النص الخطا") == "1. النص الصحيح ."
+    assert parse_model_output("- النص الصحيح .", source_text="- النص الخطا") == "- النص الصحيح ."
+    assert parse_model_output("1. النص الصحيح .", source_text="النص الخطا") == "النص الصحيح ."
+    assert parse_model_output("- النص الصحيح .") == "النص الصحيح ."
