@@ -1,0 +1,141 @@
+{
+  "system": "zero_shot_Qwen/Qwen2.5-1.5B-Instruct",
+  "split": "dev",
+  "num_examples": 1017,
+  "edit_rate": {
+    "token_edit_rate": 0.31186528785994094,
+    "mean_sentence_edit_rate": 0.30689747460168515,
+    "modified_sentence_rate": 0.9695181907571289,
+    "modified_sentence_pct": 96.95181907571289,
+    "total_edits": 16798,
+    "total_source_tokens": 53863,
+    "modified_sentences": 986,
+    "total_sentences": 1017
+  },
+  "degenerate": {
+    "total": 1017,
+    "empty_count": 1,
+    "empty_rate": 0.0009832841691248771,
+    "malformed_multiline_count": 6,
+    "malformed_multiline_rate": 0.0058997050147492625,
+    "repetitive_count": 42,
+    "repetitive_rate": 0.04129793510324484,
+    "non_arabic_count": 1,
+    "non_arabic_rate": 0.0009832841691248771,
+    "any_degenerate_count": 50,
+    "any_degenerate_rate": 0.049164208456243856
+  },
+  "m2": {
+    "precision": 0.3915,
+    "recall": 0.1887,
+    "f1": 0.25465718717683555,
+    "f0_5": 0.3222,
+    "capped_sentences": 6,
+    "skipped_sentences": 0,
+    "beta": 0.5,
+    "mode": "dev",
+    "timeout_seconds": 600,
+    "max_seconds_per_sentence": 1.0,
+    "max_graph_vertices": 1500,
+    "max_token_product": 120000,
+    "runtime_seconds": 48.76017188600008,
+    "interpreter": "/usr/bin/python3",
+    "script_path": "/content/arabic-gec-qalb2014/src/m2scorer_py3/m2scorer.py",
+    "used_py3_port": true,
+    "fallback_note": null,
+    "stdout": "Precision   : 0.3915\nRecall      : 0.1887\nF_0.5       : 0.3222\nCapped_Sent : 6\nSkipped_Sent: 0\n"
+  },
+  "m2_error": null,
+  "metadata": {
+    "timestamp_utc": "2026-12-20T20:21:24.271049+00:00",
+    "seed": 42,
+    "python_version": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "libraries": {
+      "torch": "2.14.1+cu130",
+      "transformers": "5.24.1",
+      "peft": "0.22.0",
+      "trl": "1.20.0",
+      "bitsandbytes": "0.51.0",
+      "datasets": "5.0.1"
+    },
+    "gpu": {
+      "available": true,
+      "device_name": "NVIDIA L4",
+      "vram_gb": 22.03,
+      "cuda_version": "13.0"
+    },
+    "runtime_seconds": 209.5577436489998,
+    "extra": {
+      "config": {
+        "seed": 42,
+        "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+        "max_seq_length": 1024,
+        "length_policy": "filter",
+        "paths": {
+          "data_dir": "/content/drive/MyDrive/qalb2014/data/2014",
+          "m2_scripts_dir": "/content/drive/MyDrive/qalb2014/m2Scripts",
+          "output_dir": "/content/drive/MyDrive/qalb2014/outputs",
+          "checkpoint_dir": "/content/drive/MyDrive/qalb2014/checkpoints"
+        },
+        "normalization": {
+          "normalize_whitespace": true,
+          "strip_zero_width": true,
+          "normalize_alef": false,
+          "normalize_alef_maksura": false,
+          "normalize_teh_marbuta": false,
+          "strip_diacritics": false,
+          "strip_tatweel": false,
+          "normalize_punctuation": false,
+          "strip_punctuation": false
+        },
+        "decoding": {
+          "do_sample": false,
+          "temperature": 0.0,
+          "top_p": 1.0,
+          "max_new_tokens": 256,
+          "min_new_tokens_cap": 32,
+          "length_multiplier": 1.5,
+          "length_buffer": 24,
+          "repetition_penalty": 1.0,
+          "no_repeat_ngram_size": 0
+        },
+        "lora": {
+          "use_4bit": true,
+          "bnb_4bit_quant_type": "nf4",
+          "bnb_4bit_use_double_quant": true,
+          "r": 16,
+          "lora_alpha": 32,
+          "lora_dropout": 0.05,
+          "target_modules": [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj"
+          ]
+        }
+      },
+      "generation_stats": {
+        "runtime_seconds": 209.5577436489998,
+        "num_examples": 1017,
+        "repetition_capped_count": 14,
+        "length_capped_count": 0,
+        "max_batch_new_tokens": 256,
+        "decoding": {
+          "do_sample": false,
+          "temperature": 0.0,
+          "top_p": 1.0,
+          "max_new_tokens": 256,
+          "min_new_tokens_cap": 32,
+          "length_multiplier": 1.5,
+          "length_buffer": 24,
+          "repetition_penalty": 1.0,
+          "no_repeat_ngram_size": 0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "system": "no_correction_baseline",
+  "split": "test",
+  "num_examples": 968,
+  "edit_rate": {
+    "token_edit_rate": 0.0,
+    "mean_sentence_edit_rate": 0.0,
+    "modified_sentence_rate": 0.0,
+    "modified_sentence_pct": 0.0,
+    "total_edits": 0,
+    "total_source_tokens": 51322,
+    "modified_sentences": 0,
+    "total_sentences": 968
+  },
+  "degenerate": {
+    "total": 968,
+    "empty_count": 0,
+    "empty_rate": 0.0,
+    "malformed_multiline_count": 0,
+    "malformed_multiline_rate": 0.0,
+    "repetitive_count": 100,
+    "repetitive_rate": 0.10330578512396695,
+    "non_arabic_count": 0,
+    "non_arabic_rate": 0.0,
+    "any_degenerate_count": 100,
+    "any_degenerate_rate": 0.10330578512396695
+  },
+  "m2": {
+    "precision": 1.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "f0_5": 0.0,
+    "capped_sentences": 0,
+    "skipped_sentences": 0,
+    "beta": 0.5,
+    "mode": "test",
+    "timeout_seconds": null,
+    "max_seconds_per_sentence": null,
+    "max_graph_vertices": null,
+    "max_token_product": null,
+    "runtime_seconds": 11.29885688100012,
+    "interpreter": "/usr/bin/python3",
+    "script_path": "/content/arabic-gec-qalb2014/src/m2scorer_py3/m2scorer.py",
+    "used_py3_port": true,
+    "fallback_note": null,
+    "stdout": "Precision   : 1.0000\nRecall      : 0.0000\nF_0.5       : 0.0000\n"
+  },
+  "m2_error": null,
+  "metadata": {
+    "timestamp_utc": "2026-12-20T20:22:15.175866+00:00",
+    "seed": 42,
+    "python_version": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "libraries": {
+      "torch": "2.14.1+cu130",
+      "transformers": "5.24.1",
+      "peft": "0.22.0",
+      "trl": "1.20.0",
+      "bitsandbytes": "0.51.0",
+      "datasets": "5.0.1"
+    },
+    "gpu": {
+      "available": true,
+      "device_name": "NVIDIA L4",
+      "vram_gb": 22.03,
+      "cuda_version": "13.0"
+    },
+    "runtime_seconds": 2.076641061999908
+  }
+}

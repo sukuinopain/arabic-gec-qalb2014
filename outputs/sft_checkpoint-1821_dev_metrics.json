@@ -1,0 +1,91 @@
+{
+  "system": "sft_lora_checkpoint-1821",
+  "split": "dev",
+  "num_examples": 1017,
+  "edit_rate": {
+    "token_edit_rate": 0.3130720531719362,
+    "mean_sentence_edit_rate": 0.3148529898123823,
+    "modified_sentence_rate": 0.9970501474926253,
+    "modified_sentence_pct": 99.70501474926253,
+    "total_edits": 16863,
+    "total_source_tokens": 53863,
+    "modified_sentences": 1014,
+    "total_sentences": 1017
+  },
+  "degenerate": {
+    "total": 1017,
+    "empty_count": 0,
+    "empty_rate": 0.0,
+    "malformed_multiline_count": 0,
+    "malformed_multiline_rate": 0.0,
+    "repetitive_count": 107,
+    "repetitive_rate": 0.10521140609636184,
+    "non_arabic_count": 0,
+    "non_arabic_rate": 0.0,
+    "any_degenerate_count": 107,
+    "any_degenerate_rate": 0.10521140609636184
+  },
+  "m2": {
+    "precision": 0.7931,
+    "recall": 0.6654,
+    "f1": 0.7236595680493658,
+    "f0_5": 0.7638,
+    "capped_sentences": 0,
+    "skipped_sentences": 0,
+    "beta": 0.5,
+    "mode": "dev",
+    "timeout_seconds": 600,
+    "max_seconds_per_sentence": 1.0,
+    "max_graph_vertices": 1500,
+    "max_token_product": 120000,
+    "runtime_seconds": 25.062661553999988,
+    "interpreter": "/usr/bin/python3",
+    "script_path": "/content/arabic-gec-qalb2014/src/m2scorer_py3/m2scorer.py",
+    "used_py3_port": true,
+    "fallback_note": null,
+    "stdout": "Precision   : 0.7931\nRecall      : 0.6654\nF_0.5       : 0.7638\n"
+  },
+  "m2_error": null,
+  "metadata": {
+    "timestamp_utc": "2026-12-20T21:08:36.355774+00:00",
+    "seed": 42,
+    "python_version": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "libraries": {
+      "torch": "2.14.1+cu130",
+      "transformers": "5.24.1",
+      "peft": "0.22.0",
+      "trl": "1.20.0",
+      "bitsandbytes": "0.51.0",
+      "datasets": "5.0.1"
+    },
+    "gpu": {
+      "available": true,
+      "device_name": "NVIDIA L4",
+      "vram_gb": 22.03,
+      "cuda_version": "13.0"
+    },
+    "runtime_seconds": 403.5244029730002,
+    "extra": {
+      "generation_stats": {
+        "runtime_seconds": 403.5244029730002,
+        "num_examples": 1017,
+        "repetition_capped_count": 44,
+        "length_capped_count": 0,
+        "max_batch_new_tokens": 256,
+        "decoding": {
+          "do_sample": false,
+          "temperature": 0.0,
+          "top_p": 1.0,
+          "max_new_tokens": 256,
+          "min_new_tokens_cap": 32,
+          "length_multiplier": 1.5,
+          "length_buffer": 24,
+          "repetition_penalty": 1.0,
+          "no_repeat_ngram_size": 0
+        }
+      },
+      "use_4bit_qlora": false
+    }
+  }
+}

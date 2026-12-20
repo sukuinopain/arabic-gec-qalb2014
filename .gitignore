@@ -9,7 +9,13 @@ QALB-*/
 *.column
 
 # Experiment Artifacts & Model Checkpoints
-outputs/
+# Track verified aggregate metrics & plots in outputs/, while strictly ignoring predictions & raw data
+outputs/*
+!outputs/*.png
+!outputs/*.md
+!outputs/*.json
+!outputs/*.tsv
+outputs/*_predictions.txt
 checkpoints/
 
 # Python Environments & Bytecode
